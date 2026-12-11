@@ -1,0 +1,101 @@
+import CoreGraphics
+
+/// Every window action District can perform.
+enum Action: String, CaseIterable {
+    case leftHalf, rightHalf, topHalf, bottomHalf
+    case topLeft, topRight, bottomLeft, bottomRight
+    case firstThird, centerThird, lastThird
+    case firstTwoThirds, lastTwoThirds
+    case maximize, center, restore
+    case nextDisplay, prevDisplay
+}
+
+/// Pure geometry. All rects use AppKit coordinates (origin bottom-left, y grows up),
+/// so "top" means the larger y values.
+enum Layout {
+    /// Target frame for a snap action inside a screen's visible area.
+    /// Returns nil for actions that are not a fixed zone (restore, display moves).
+    static func frame(for action: Action, visible vf: CGRect, window: CGRect) -> CGRect? {
+        let halfW = (vf.width / 2).rounded(.down)
+        let halfH = (vf.height / 2).rounded(.down)
+        let thirdW = (vf.width / 3).rounded(.down)
+        let restW = vf.width - halfW      // right column takes the odd pixel
+        let restH = vf.height - halfH     // top row takes the odd pixel
+        let topY = vf.minY + halfH
+        let rightX = vf.minX + halfW
+
+        switch action {
+        case .leftHalf: return CGRect(x: vf.minX, y: vf.minY, width: halfW, height: vf.height)
+        case .rightHalf: return CGRect(x: rightX, y: vf.minY, width: restW, height: vf.height)
+        case .topHalf: return CGRect(x: vf.minX, y: topY, width: vf.width, height: restH)
+        case .bottomHalf: return CGRect(x: vf.minX, y: vf.minY, width: vf.width, height: halfH)
+        case .topLeft: return CGRect(x: vf.minX, y: topY, width: halfW, height: restH)
+        case .topRight: return CGRect(x: rightX, y: topY, width: restW, height: restH)
+        case .bottomLeft: return CGRect(x: vf.minX, y: vf.minY, width: halfW, height: halfH)
+        case .bottomRight: return CGRect(x: rightX, y: vf.minY, width: restW, height: halfH)
+        case .firstThird: return CGRect(x: vf.minX, y: vf.minY, width: thirdW, height: vf.height)
+        case .centerThird: return CGRect(x: vf.minX + thirdW, y: vf.minY, width: thirdW, height: vf.height)
+        case .lastThird:
+            return CGRect(x: vf.minX + 2 * thirdW, y: vf.minY, width: vf.width - 2 * thirdW, height: vf.height)
+        case .firstTwoThirds: return CGRect(x: vf.minX, y: vf.minY, width: 2 * thirdW, height: vf.height)
+        case .lastTwoThirds:
+            return CGRect(x: vf.minX + thirdW, y: vf.minY, width: vf.width - thirdW, height: vf.height)
+        case .maximize: return vf
+        case .center:
+            let w = min(window.width, vf.width), h = min(window.height, vf.height)
+            return CGRect(x: (vf.midX - w / 2).rounded(), y: (vf.midY - h / 2).rounded(), width: w, height: h)
+        case .restore, .nextDisplay, .prevDisplay: return nil
+        }
+    }
+
+    /// Moves a window from one screen's visible area to another, keeping the same
+    /// relative position and size (a left half stays a left half).
+    static func moved(_ window: CGRect, from a: CGRect, to b: CGRect) -> CGRect {
+        guard a.width > 0, a.height > 0 else { return b }
+        let w = min((window.width / a.width * b.width).rounded(), b.width)
+        let h = min((window.height / a.height * b.height).rounded(), b.height)
+        var x = (b.minX + (window.minX - a.minX) / a.width * b.width).rounded()
+        var y = (b.minY + (window.minY - a.minY) / a.height * b.height).rounded()
+        x = max(b.minX, min(x, b.maxX - w))
+        y = max(b.minY, min(y, b.maxY - h))
+        return CGRect(x: x, y: y, width: w, height: h)
+    }
+
+    /// Shrinks a visible area so a strip of `width` along one side stays uncovered
+    /// (Stage Manager's recent apps). Left alone if the screen is too narrow for it.
+    static func reservingStrip(_ vf: CGRect, width: CGFloat, onRight: Bool) -> CGRect {
+        guard width > 0, vf.width > width * 3 else { return vf }
+        return CGRect(x: onRight ? vf.minX : vf.minX + width, y: vf.minY,
+                      width: vf.width - width, height: vf.height)
+    }
+
+    /// The snap a cursor position asks for while dragging a window, or nil away from the edges.
+    /// `screen` is the full screen frame. Corners give quarters, the top edge maximizes,
+    /// the sides give halves and the bottom edge gives thirds.
+    static func edgeAction(cursor p: CGPoint, screen s: CGRect, margin: CGFloat = 6, corner: CGFloat = 28) -> Action? {
+        let left = p.x <= s.minX + margin, right = p.x >= s.maxX - margin
+        let top = p.y >= s.maxY - margin, bottom = p.y <= s.minY + margin
+        guard left || right || top || bottom else { return nil }
+
+        let nearLeft = p.x <= s.minX + corner, nearRight = p.x >= s.maxX - corner
+        let nearTop = p.y >= s.maxY - corner, nearBottom = p.y <= s.minY + corner
+        if (left && nearTop) || (top && nearLeft) { return .topLeft }
+        if (right && nearTop) || (top && nearRight) { return .topRight }
+        if (left && nearBottom) || (bottom && nearLeft) { return .bottomLeft }
+        if (right && nearBottom) || (bottom && nearRight) { return .bottomRight }
+
+        if top { return .maximize }
+        if left { return .leftHalf }
+        if right { return .rightHalf }
+        let third = s.width / 3
+        if p.x < s.minX + third { return .firstThird }
+        if p.x < s.minX + 2 * third { return .centerThird }
+        return .lastThird
+    }
+
+    /// Index of the display to move to, wrapping around. Nil when there is only one.
+    static func displayIndex(from current: Int, count: Int, forward: Bool) -> Int? {
+        guard count > 1 else { return nil }
+        return (current + (forward ? 1 : count - 1)) % count
+    }
+}
