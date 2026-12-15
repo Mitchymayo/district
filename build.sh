@@ -11,7 +11,7 @@ KEYCHAIN_PASSWORD="district"
 
 mkdir -p build
 echo "→ checking layout maths…"
-swiftc src/Layout.swift verify/main.swift -o build/layout-check
+swiftc src/Layout.swift src/Similar.swift verify/main.swift -o build/layout-check
 ./build/layout-check
 
 echo "→ compiling…"
@@ -19,7 +19,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 swiftc -O -swift-version 5 \
-  src/Layout.swift src/Screens.swift src/WindowMover.swift src/DragSnap.swift src/HotKeys.swift src/GlassPanel.swift src/main.swift \
+  src/Layout.swift src/Screens.swift src/WindowMover.swift src/DragSnap.swift src/HotKeys.swift src/Similar.swift src/WindowGroups.swift src/GlassPanel.swift src/main.swift \
   -framework AppKit -framework Carbon -framework ServiceManagement \
   -o "$BIN"
 

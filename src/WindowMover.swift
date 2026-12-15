@@ -125,6 +125,11 @@ enum WindowMover {
         return screens.firstIndex { $0 == NSScreen.main } ?? 0
     }
 
+    static func screen(for window: CGRect) -> NSScreen? {
+        let screens = Screens.ordered()
+        return screenIndex(for: window, in: screens).map { screens[$0] }
+    }
+
     // MARK: - Accessibility
 
     static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -132,7 +137,7 @@ enum WindowMover {
         return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
     }
 
-    private static func isFullScreen(_ window: AXUIElement) -> Bool {
+    static func isFullScreen(_ window: AXUIElement) -> Bool {
         attribute(window, "AXFullScreen") as? Bool ?? false
     }
 

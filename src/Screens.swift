@@ -79,6 +79,52 @@ enum StageManager {
         }
     }
 
+    /// Shift-clicks a window's thumbnail, which adds it to the windows already on stage. The
+    /// thumbnail also offers an "AXAddToStage" action, but on macOS 27 that reports success and
+    /// does nothing, and a click sent only to the strip's process is ignored. So this is a real
+    /// click, with the pointer hidden and put back after it. False when the window is not in a strip.
+    static func addToStage(_ window: CGWindowID) -> Bool {
+        guard let item = stripItem(holding: window), let frame = WindowMover.frame(of: item) else { return false }
+        let point = Screens.flip(CGPoint(x: frame.midX, y: frame.midY))
+
+        // Never click something else that happens to cover the strip.
+        var hit: AXUIElement?, hitOwner: pid_t = 0, itemOwner: pid_t = 0
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
+              let hit, AXUIElementGetPid(hit, &hitOwner) == .success,
+              AXUIElementGetPid(item, &itemOwner) == .success, hitOwner == itemOwner else { return false }
+
+        let pointer = CGEvent(source: nil)?.location
+        HiddenPointer.hide()
+        defer { HiddenPointer.show() }
+        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+            guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
+                                      mouseButton: .left) else { return false }
+            event.flags = .maskShift
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            event.post(tap: .cghidEventTap)
+            usleep(8_000)
+        }
+        if let pointer { CGWarpMouseCursorPosition(pointer) }
+        // Let the pointer land back before it is shown again.
+        usleep(16_000)
+        return true
+    }
+
+    /// The strip thumbnail that stands for a window (or for a pile of windows with it in).
+    private static func stripItem(holding window: CGWindowID) -> AXUIElement? {
+        guard let manager = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.WindowManager").first
+        else { return nil }
+        func children(_ element: AXUIElement) -> [AXUIElement] {
+            WindowMover.attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        }
+        // One group per display, each holding a strip, each holding the thumbnails.
+        let app = AXUIElementCreateApplication(manager.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        return children(app).flatMap(children).flatMap(children).first {
+            (WindowMover.attribute($0, "AXWindowsIDs") as? [CGWindowID])?.contains(window) == true
+        }
+    }
+
     /// Frames of the strip's app thumbnails (Quartz coordinates), or nil if the window list
     /// could not be read. Only the owner name and bounds are used, which need no permission.
     private static func stripThumbnails() -> [CGRect]? {
@@ -111,4 +157,23 @@ enum NativeTiling {
         for key in keys { CFPreferencesSetAppValue(key as CFString, kCFBooleanFalse, domain) }
         CFPreferencesAppSynchronize(domain)
     }
+}
+
+/// Hides the pointer while District clicks. macOS only lets the front app do that unless the
+/// connection asks for "SetsCursorInBackground", which is not in Apple's public headers. If a
+/// future macOS drops it, the pointer simply stays visible.
+private enum HiddenPointer {
+    private typealias Connection = @convention(c) () -> Int32
+    private typealias SetProperty = @convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32
+
+    private static let allowed: Bool = {
+        let all = UnsafeMutableRawPointer(bitPattern: -2) // RTLD_DEFAULT
+        guard let c = dlsym(all, "CGSMainConnectionID") ?? dlsym(all, "_CGSDefaultConnection"),
+              let p = dlsym(all, "CGSSetConnectionProperty") else { return false }
+        let id = unsafeBitCast(c, to: Connection.self)()
+        return unsafeBitCast(p, to: SetProperty.self)(id, id, "SetsCursorInBackground" as CFString, kCFBooleanTrue) == 0
+    }()
+
+    static func hide() { if allowed { CGDisplayHideCursor(CGMainDisplayID()) } }
+    static func show() { if allowed { CGDisplayShowCursor(CGMainDisplayID()) } }
 }

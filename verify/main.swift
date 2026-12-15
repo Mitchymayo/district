@@ -99,8 +99,53 @@ zone(756, 0, .centerThird, "bottom edge, middle")
 zone(1200, 0, .lastThird, "bottom edge, right")
 zone(20, 500, nil, "just inside the left edge")
 
+// Zones for a group: the right number, filling the screen with no overlap.
+for count in 1...4 {
+    let zones = Layout.zones(for: count).map { Layout.frame(for: $0, visible: vf, window: win)! }
+    let area = zones.reduce(0) { $0 + $1.width * $1.height }
+    let overlap = zones.indices.contains { i in zones.indices.contains { $0 > i && !zones[i].intersection(zones[$0]).isEmpty } }
+    if zones.count != count || area != vf.width * vf.height || overlap { failures += 1; print("FAIL zones for \(count)") }
+}
+
+// Windows that refuse to get small, on a laptop screen beside the Stage Manager strip (1322 wide).
+let lap = CGRect(x: 190, y: 0, width: 1322, height: 900)
+func fitted(_ needs: [CGSize]) -> [CGRect] { Layout.fitted(needs: needs, visible: lap) }
+func check(_ ok: Bool, _ name: String) { if !ok { failures += 1; print("FAIL \(name)") } }
+func need(_ w: CGFloat, _ h: CGFloat = 0) -> CGSize { CGSize(width: w, height: h) }
+for count in 1...4 {
+    check(fitted(Array(repeating: .zero, count: count)) == Layout.zones(for: count).map { Layout.frame(for: $0, visible: lap, window: win)! },
+          "fitted without limits is the normal layout, \(count)")
+}
+check(fitted([need(900), .zero]) == [CGRect(x: 190, y: 0, width: 900, height: 900), CGRect(x: 1090, y: 0, width: 422, height: 900)], "wide left")
+check(fitted([.zero, need(900)]) == [CGRect(x: 190, y: 0, width: 422, height: 900), CGRect(x: 612, y: 0, width: 900, height: 900)], "wide right")
+check(fitted([need(900), need(800)]) == [CGRect(x: 190, y: 0, width: 900, height: 900), CGRect(x: 712, y: 0, width: 800, height: 900)], "both wide: overlap, on screen")
+check(fitted([.zero, need(800), .zero]).map(\.width) == [522, 800, 800], "three, one wide quarter")
+check(fitted([.zero, .zero, need(0, 600), .zero]).map(\.height) == [300, 450, 600, 450], "four, one tall quarter")
+check(fitted([need(5000, 5000), .zero]).allSatisfy { lap.contains($0) }, "bigger than the screen")
+
+// Grouping similar apps.
+func open(_ app: String, _ id: String, _ category: String = "") -> WindowInfo {
+    WindowInfo(app: app, bundleID: id, category: category)
+}
+func groups(_ windows: [WindowInfo], _ want: [Suggestion], _ name: String) {
+    let got = Similar.suggestions(for: windows)
+    if got != want { failures += 1; print("FAIL groups \(name): got \(got), want \(want)") }
+}
+let term = open("Terminal", "com.apple.Terminal"), brave = open("Brave Browser", "com.brave.Browser")
+let discord = open("Discord", "com.hnc.Discord"), messages = open("Messages", "com.apple.MobileSMS")
+let preview = open("Preview", "com.apple.Preview"), finder = open("Finder", "com.apple.finder")
+groups([term, brave, discord, term, messages],
+       [Suggestion(name: "Code", members: [0, 3]), Suggestion(name: "Chat", members: [2, 4])], "a browser stays out of Code")
+groups([preview, finder, preview], [Suggestion(name: "Preview", members: [0, 2])], "one app")
+groups([open("Figure", "x.figure", "public.app-category.graphics-design"), open("Pixels", "x.pixels", "public.app-category.photography")],
+       [Suggestion(name: "Design", members: [0, 1])], "the app's own category")
+groups(Array(repeating: term, count: 6), [Suggestion(name: "Code", members: [0, 1, 2, 3]),
+       Suggestion(name: "Terminal", members: [4, 5])], "at most four windows")
+groups([term, discord], [], "nothing alike")
+groups([], [], "no windows")
+
 if failures > 0 {
-    print("✗ \(failures) layout check(s) failed")
+    print("✗ \(failures) check(s) failed")
     exit(1)
 }
-print("✓ layout checks passed")
+print("✓ layout and grouping checks passed")

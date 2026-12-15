@@ -48,6 +48,54 @@ enum Layout {
         }
     }
 
+    /// Zones for a group of windows, the main one first. Three windows get a half and two quarters,
+    /// because thirds are narrower than many apps allow.
+    static func zones(for count: Int) -> [Action] {
+        switch count {
+        case ..<1: return []
+        case 1: return [.maximize]
+        case 2: return [.leftHalf, .rightHalf]
+        case 3: return [.leftHalf, .topRight, .bottomRight]
+        default: return [.topLeft, .topRight, .bottomLeft, .bottomRight]
+        }
+    }
+
+    /// Frames for a group when some windows refuse to get as small as their zone. `needs` holds the
+    /// smallest size each window is known to accept, or zero. A window that needs more room gets
+    /// it and its neighbours shrink. When there is not enough room for all, windows stay against
+    /// their own screen edge and overlap in the middle, never off screen.
+    static func fitted(needs: [CGSize], visible vf: CGRect) -> [CGRect] {
+        let zones = zones(for: needs.count)
+        guard zones.count == needs.count, needs.count > 1 else { return Array(repeating: vf, count: zones.count) }
+
+        /// Size of the first of two neighbours sharing `total`. `half` is the even split.
+        func share(_ total: CGFloat, half: CGFloat, first: CGFloat, second: CGFloat) -> CGFloat {
+            if first > half { return min(first, total) }
+            if second > total - half { return max(total - second, first) }
+            return half
+        }
+        func isLeft(_ zone: Action) -> Bool { [.leftHalf, .topLeft, .bottomLeft].contains(zone) }
+        func need(left: Bool) -> CGFloat {
+            zip(zones, needs).filter { isLeft($0.0) == left }.map(\.1.width).max() ?? 0
+        }
+        let leftWidth = share(vf.width, half: (vf.width / 2).rounded(.down), first: need(left: true), second: need(left: false))
+
+        return zones.indices.map { i in
+            let left = isLeft(zones[i])
+            let width = min(max(left ? leftWidth : vf.width - leftWidth, needs[i].width), vf.width)
+            var height = vf.height, top = true
+            // A quarter shares its column with the other quarter on the same side.
+            if let j = zones.indices.first(where: { $0 != i && isLeft(zones[$0]) == left }) {
+                top = i < j
+                let bottom = share(vf.height, half: (vf.height / 2).rounded(.down),
+                                   first: needs[max(i, j)].height, second: needs[min(i, j)].height)
+                height = min(max(top ? vf.height - bottom : bottom, needs[i].height), vf.height)
+            }
+            return CGRect(x: left ? vf.minX : vf.maxX - width, y: top ? vf.maxY - height : vf.minY,
+                          width: width, height: height)
+        }
+    }
+
     /// Moves a window from one screen's visible area to another, keeping the same
     /// relative position and size (a left half stays a left half).
     static func moved(_ window: CGRect, from a: CGRect, to b: CGRect) -> CGRect {

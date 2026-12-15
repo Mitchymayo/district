@@ -127,6 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             rows.append(.action(title: "Turn On Accessibility…", run: { [weak self] in self?.openAccessibility() }))
         }
         rows.append(.separator)
+        if WindowMover.isTrusted { rows += suggestedRows() }
         for group in bindings {
             for binding in group {
                 rows.append(.action(title: binding.title, detail: binding.shortcut, run: {
@@ -145,6 +146,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rows.append(.action(title: "Launch at Login", checked: SMAppService.mainApp.status == .enabled,
                             run: { [weak self] in self?.toggleLogin() }))
         rows.append(.action(title: "Quit District", run: { NSApp.terminate(nil) }))
+        return rows
+    }
+
+    /// Groups of similar windows. A click lays the group out side by side.
+    private func suggestedRows() -> [GlassRow] {
+        var rows: [GlassRow] = [.header("Suggested")]
+        let groups = WindowGroups.suggested()
+        for group in groups {
+            rows.append(.action(title: group.title, detail: "\(group.windows.count)", run: {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { WindowGroups.arrange(group) }
+            }))
+        }
+        if groups.isEmpty { rows.append(.note("No similar windows open right now.")) }
+        if WindowGroups.canPutBack {
+            rows.append(.action(title: "Put Last Group Back", run: { WindowGroups.putBack() }))
+        }
+        rows.append(.separator)
         return rows
     }
 
