@@ -95,10 +95,12 @@ impl Groups {
                 place(windows[i], t);
             }
         }
-        for &w in windows.iter().rev() {
-            unsafe { SetWindowPos(w, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
-        }
+        // The first window comes to the front, and each of the others goes right behind the one
+        // before it. Raising them one by one leaves them behind the window that was in front.
         unsafe { SetForegroundWindow(windows[0]) };
+        for pair in windows.windows(2) {
+            unsafe { SetWindowPos(pair[1], pair[0], 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+        }
     }
 
     pub fn put_back(&mut self) {

@@ -58,8 +58,37 @@ def seen(h):
     return r.left, r.top, r.right, r.bottom
 
 
+class Icon(c.Structure):
+    _fields_ = [("size", w.DWORD), ("hwnd", w.HWND), ("id", w.UINT), ("guid", c.c_byte * 16)]
+
+
+def click_icon():
+    """Windows 11 keeps new icons behind the small arrow, so it may take two clicks."""
+    for _ in range(2):
+        r, icon = w.RECT(), Icon(c.sizeof(Icon), user.FindWindowW("District", None), 1)
+        if c.windll.shell32.Shell_NotifyIconGetRect(c.byref(icon), c.byref(r)) < 0:
+            print("no icon rect")
+            return
+        click((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+        time.sleep(1)
+        picture("0-tray")
+        if user.FindWindowW("#32768", None):
+            return True
+
+
+def on_top(windows):
+    """Nothing covers the middle of these windows."""
+    user.WindowFromPoint.restype = user.GetAncestor.restype = w.HWND
+    user.GetAncestor.argtypes = [w.HWND, w.UINT]
+    for h in windows:
+        l, t, r, b = seen(h)
+        if user.GetAncestor(user.WindowFromPoint(w.POINT((l + r) // 2, (t + b) // 2)), 2) != h:
+            return False
+    return True
+
+
 def menu():
-    """Clicks the tray icon and reads the menu: a list of (text, where it is)."""
+    """Opens the menu the way a click on the icon does, and reads it: (text, where it is)."""
     tray = user.FindWindowW("District", None)
     user.SetCursorPos(area.right - 60, area.bottom - 20)
     user.PostMessageW(tray, 0x8001, 0, 0x0202)
@@ -129,10 +158,16 @@ try:
     check(not any("Python" in t for t in texts), "a single window is not a group")
     close_menu()
 
+    check(click_icon(), "a real click on the tray icon opens the menu")
+    close_menu()
+    close_menu()
+    user.SetForegroundWindow(a)
+    time.sleep(0.5)
     pick("Writing")
     picture("2-two-side-by-side")
     l, r = sorted(seen(h) for h in pads)
     check((l[0], l[1], r[2], r[3]) == full and l[2] == r[0] and l[3] == r[3], f"two windows fill the screen and touch: {l} {r}, room {full}")
+    check(on_top(pads), "both are in front of everything else")
     check(abs((l[2] - l[0]) - WIDE // 2) <= 1, "each gets half")
     pick("Put Last Group Back")
     picture("3-put-back")
@@ -151,6 +186,7 @@ try:
     check(s["b"][2] - s["b"][0] >= int(WIDE * 0.6), "a window that needs more room gets it")
     boxes = list(s.values())
     touching = all(x[2] <= y[0] or y[2] <= x[0] or x[3] <= y[1] or y[3] <= x[1] for i, x in enumerate(boxes) for y in boxes[i + 1:])
+    check(on_top((a, b, g)), "all three are in front of everything else")
     check(touching, "and none of them overlap")
     check(sum((x[2] - x[0]) * (x[3] - x[1]) for x in boxes) == WIDE * (area.bottom - area.top), "with no gap between them")
     pick("Put Last Group Back")
