@@ -53,6 +53,16 @@ macOS has its own drag-to-edge tiling, and it clashes with District's. On first 
 
 District uses the Accessibility permission to read and set window positions, to list open windows for the suggested groups, and to watch for mouse drags. It makes no network connections and stores nothing except its own two settings.
 
+## Windows
+
+Windows already snaps single windows, so `windows/` holds only the suggested groups, for Windows 10 and 11. Click the tray icon, pick a group, and up to four windows are laid out side by side. "Put Last Group Back" returns them to where they were.
+
+```sh
+cd windows && cargo build --release
+```
+
+GitHub Actions builds it on every change and uses it with a real mouse on a Windows desktop (`windows/verify/drive.py`), at 100% and 150% scaling. First run: [windows/FIRST-RUN.md](windows/FIRST-RUN.md).
+
 ## Status
 
 A personal project, shared as is. Tested on one MacBook Pro running macOS 27. Moving windows between displays is written but has not been tested on a second display.
