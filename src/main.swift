@@ -45,12 +45,17 @@ let bindings: [[Binding]] = [
     ],
 ]
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+extension Binding {
+    /// The shortcut as it is written on a Mac: ⌃⌥← and so on.
+    var shortcut: String {
+        let keys = ["\u{F702}": "←", "\u{F703}": "→", "\u{F700}": "↑", "\u{F701}": "↓", "\r": "↩", "\u{8}": "⌫"]
+        return "⌃⌥" + (withCommand ? "⌘" : "") + (keys[menuKey] ?? menuKey.uppercased())
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
-    private let permissionItem = NSMenuItem(title: "", action: #selector(openAccessibility), keyEquivalent: "")
-    private let loginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
-    private let dragItem = NSMenuItem(title: "Snap by Dragging to Edges", action: #selector(toggleDragSnap),
-                                      keyEquivalent: "")
+    private let panel = GlassPanel(width: 286)
     private var failedShortcuts: [String] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -104,58 +109,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if image == nil { button.title = "D" }
         }
 
-        let menu = NSMenu()
-        menu.delegate = self
-        permissionItem.target = self
-        menu.addItem(permissionItem)
-        menu.addItem(.separator())
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(togglePanel)
+    }
 
+    @objc private func togglePanel() {
+        guard let button = statusItem.button else { return }
+        panel.toggle(under: button) { [weak self] in self?.rows() ?? [] }
+    }
+
+    /// Everything the panel shows, read fresh each time it opens.
+    private func rows() -> [GlassRow] {
+        var rows: [GlassRow] = []
+        if WindowMover.isTrusted {
+            rows.append(.action(title: "Accessibility: On", enabled: false, run: {}))
+        } else {
+            rows.append(.action(title: "Turn On Accessibility…", run: { [weak self] in self?.openAccessibility() }))
+        }
+        rows.append(.separator)
         for group in bindings {
             for binding in group {
-                let item = NSMenuItem(title: binding.title, action: #selector(runAction(_:)),
-                                      keyEquivalent: binding.menuKey)
-                item.keyEquivalentModifierMask = binding.withCommand ? [.control, .option, .command]
-                                                                     : [.control, .option]
-                item.representedObject = binding.action.rawValue
-                item.target = self
-                menu.addItem(item)
+                rows.append(.action(title: binding.title, detail: binding.shortcut, run: {
+                    // The panel never takes focus from the app in front; wait for it to close, then act.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { WindowMover.perform(binding.action) }
+                }))
             }
-            menu.addItem(.separator())
+            rows.append(.separator)
         }
-
         if !failedShortcuts.isEmpty {
-            let warning = NSMenuItem(title: "Shortcut already taken: " + failedShortcuts.joined(separator: ", "),
-                                     action: nil, keyEquivalent: "")
-            warning.isEnabled = false
-            menu.addItem(warning)
-            menu.addItem(.separator())
+            rows.append(.note("Shortcut already taken: " + failedShortcuts.joined(separator: ", ")))
+            rows.append(.separator)
         }
-
-        dragItem.target = self
-        menu.addItem(dragItem)
-        loginItem.target = self
-        menu.addItem(loginItem)
-        menu.addItem(NSMenuItem(title: "Quit District", action: #selector(NSApplication.terminate(_:)),
-                                keyEquivalent: "q"))
-        statusItem.menu = menu
-    }
-
-    func menuWillOpen(_ menu: NSMenu) {
-        if WindowMover.isTrusted {
-            permissionItem.title = "Accessibility: On"
-            permissionItem.isEnabled = false
-        } else {
-            permissionItem.title = "Turn On Accessibility…"
-            permissionItem.isEnabled = true
-        }
-        dragItem.state = DragSnapper.shared.isEnabled ? .on : .off
-        loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
-    }
-
-    @objc private func runAction(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let action = Action(rawValue: raw) else { return }
-        // The menu closing hands focus back to the previous app; act after that happens.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { WindowMover.perform(action) }
+        rows.append(.action(title: "Snap by Dragging to Edges", checked: DragSnapper.shared.isEnabled,
+                            run: { [weak self] in self?.toggleDragSnap() }))
+        rows.append(.action(title: "Launch at Login", checked: SMAppService.mainApp.status == .enabled,
+                            run: { [weak self] in self?.toggleLogin() }))
+        rows.append(.action(title: "Quit District", run: { NSApp.terminate(nil) }))
+        return rows
     }
 
     @objc private func openAccessibility() {

@@ -19,7 +19,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 swiftc -O -swift-version 5 \
-  src/Layout.swift src/Screens.swift src/WindowMover.swift src/DragSnap.swift src/HotKeys.swift src/main.swift \
+  src/Layout.swift src/Screens.swift src/WindowMover.swift src/DragSnap.swift src/HotKeys.swift src/GlassPanel.swift src/main.swift \
   -framework AppKit -framework Carbon -framework ServiceManagement \
   -o "$BIN"
 
