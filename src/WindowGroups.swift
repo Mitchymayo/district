@@ -94,7 +94,7 @@ enum WindowGroups {
 
         holderSlides = firstInStrip != nil
         arrived = false
-        let needs = place(items, in: usable, needs: items.map { knownNeeds[appID(of: $0.window)] ?? .zero })
+        let placed = place(items, in: usable, needs: items.map { knownNeeds[appID(of: $0.window)] ?? .zero })
         if !StageManager.isOn {
             for item in items.reversed() { AXUIElementPerformAction(item.window, kAXRaiseAction as CFString) }
         }
@@ -102,7 +102,7 @@ enum WindowGroups {
         let turn = run
         let finish = {
             if !joining.isEmpty, !arrived { bringForward(first.window) }
-            settle(items, on: screen, was: usable, needs: needs, passes: 2, turn: turn)
+            settle(items, on: screen, was: usable, placed: placed, passes: 2, turn: turn)
         }
         // If the first window was in the strip too, let it get most of the way onto the stage.
         let width = (WindowMover.frame(of: first.window) ?? first.frame).width
@@ -140,11 +140,13 @@ enum WindowGroups {
 
     /// Gives every window its frame. Apps can refuse to get as small as asked, and there is no way
     /// to know before trying, so the layout is worked out again with what was learned. Shrinking a
-    /// neighbour can reveal its limit too, hence up to three rounds. Returns the sizes needed.
-    private static func place(_ items: [(window: AXUIElement, frame: CGRect)], in usable: CGRect, needs: [CGSize]) -> [CGSize] {
-        var needs = needs
+    /// neighbour can reveal its limit too, hence up to three rounds. Last, neighbours are moved up
+    /// against each other. Returns the sizes needed and the frames given.
+    private static func place(_ items: [(window: AXUIElement, frame: CGRect)], in usable: CGRect,
+                              needs: [CGSize]) -> (needs: [CGSize], targets: [CGRect]) {
+        var needs = needs, targets: [CGRect] = []
         for _ in 0..<3 {
-            let targets = Layout.fitted(needs: needs, visible: usable)
+            targets = Layout.fitted(needs: needs, visible: usable)
             for (item, target) in zip(items, targets) {
                 let now = WindowMover.frame(of: item.window) ?? item.frame
                 if now != target { WindowMover.snap(item.window, to: target, before: now) }
@@ -153,15 +155,24 @@ enum WindowGroups {
             if learned == needs { break }
             needs = learned
         }
-        return needs
+        let sizes = zip(items, targets).map { WindowMover.frame(of: $0.window)?.size ?? $1.size }
+        let snug = Layout.snug(targets: targets, sizes: sizes, visible: usable)
+        for (i, item) in items.enumerated() where snug[i] != targets[i] {
+            let now = WindowMover.frame(of: item.window) ?? item.frame
+            // A window that already ends where its neighbour starts stays as it is.
+            let there = abs(now.minX - snug[i].minX) < 1 && abs(now.maxY - snug[i].maxY) < 1
+                && abs(now.width - snug[i].width) < 1 && abs(now.height - snug[i].height) < 1
+            if !there { WindowMover.snap(item.window, to: snug[i], before: now) }
+        }
+        return (needs, snug)
     }
 
     private static func learned(_ items: [(window: AXUIElement, frame: CGRect)], targets: [CGRect], needs: [CGSize]) -> [CGSize] {
         var needs = needs
         for (i, item) in items.enumerated() {
             guard let size = WindowMover.frame(of: item.window)?.size else { continue }
-            if size.width > targets[i].width + 2 { needs[i].width = size.width }
-            if size.height > targets[i].height + 2 { needs[i].height = size.height }
+            if size.width > targets[i].width + 0.5 { needs[i].width = size.width }
+            if size.height > targets[i].height + 0.5 { needs[i].height = size.height }
             if needs[i] != .zero { knownNeeds[appID(of: item.window)] = needs[i] }
         }
         return needs
@@ -170,14 +181,14 @@ enum WindowGroups {
     /// Checks the result once the windows are on stage, and corrects it only if something is off:
     /// an app that settled on its size late, or a strip that emptied and gave its room back.
     private static func settle(_ items: [(window: AXUIElement, frame: CGRect)], on screen: NSScreen, was: CGRect,
-                               needs: [CGSize], passes: Int, turn: Int) {
+                               placed: (needs: [CGSize], targets: [CGRect]), passes: Int, turn: Int) {
         guard passes > 0 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
             guard turn == run else { return }
             let usable = Screens.usableFrame(of: screen)
-            let learned = self.learned(items, targets: Layout.fitted(needs: needs, visible: was), needs: needs)
-            guard usable != was || learned != needs else { return }
-            settle(items, on: screen, was: usable, needs: place(items, in: usable, needs: learned), passes: passes - 1, turn: turn)
+            let learned = self.learned(items, targets: placed.targets, needs: placed.needs)
+            guard usable != was || learned != placed.needs else { return }
+            settle(items, on: screen, was: usable, placed: place(items, in: usable, needs: learned), passes: passes - 1, turn: turn)
         }
     }
 

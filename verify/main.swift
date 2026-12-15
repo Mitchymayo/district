@@ -123,6 +123,23 @@ check(fitted([.zero, need(800), .zero]).map(\.width) == [522, 800, 800], "three,
 check(fitted([.zero, .zero, need(0, 600), .zero]).map(\.height) == [300, 450, 600, 450], "four, one tall quarter")
 check(fitted([need(5000, 5000), .zero]).allSatisfy { lap.contains($0) }, "bigger than the screen")
 
+// Neighbours touch when a window came out smaller than asked. A terminal takes 657 of its 661 points.
+let room = CGRect(x: 190, y: 30, width: 1322, height: 872)
+let pair = Layout.fitted(needs: [.zero, .zero], visible: room)
+var snug = Layout.snug(targets: pair, sizes: [CGSize(width: 657, height: 872), pair[1].size], visible: room)
+expect(snug[0], CGRect(x: 190, y: 30, width: 657, height: 872), "snug: the terminal keeps its width")
+expect(snug[1], CGRect(x: 847, y: 30, width: 665, height: 872), "snug: its neighbour starts where it ends")
+snug = Layout.snug(targets: pair, sizes: pair.map(\.size), visible: room)
+expect(snug[0], pair[0], "snug: exact windows stay (left)")
+expect(snug[1], pair[1], "snug: exact windows stay (right)")
+let four = Layout.fitted(needs: Array(repeating: .zero, count: 4), visible: room)
+snug = Layout.snug(targets: four, sizes: [CGSize(width: 657, height: 430)] + four.dropFirst().map(\.size), visible: room)
+expect(snug[2], CGRect(x: 190, y: 30, width: 661, height: 442), "snug: the lower window reaches the upper one")
+let tight = Layout.fitted(needs: [CGSize(width: 800, height: 0), CGSize(width: 700, height: 0)], visible: room)
+snug = Layout.snug(targets: tight, sizes: tight.map(\.size), visible: room)
+expect(snug[1], tight[1], "snug: windows with no room for both stay on their own edge")
+
+
 // Grouping similar apps.
 func open(_ app: String, _ id: String, _ category: String = "") -> WindowInfo {
     WindowInfo(app: app, bundleID: id, category: category)

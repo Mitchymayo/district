@@ -96,6 +96,33 @@ enum Layout {
         }
     }
 
+    /// Closes the gaps left by windows that came out smaller than asked, such as terminals, which
+    /// only take whole characters. `targets` are the frames asked for and `sizes` what each window
+    /// took. The right column starts where the left one ends and the lower window where the upper
+    /// one ends, so neighbours touch and any spare points end up at the screen edge.
+    static func snug(targets: [CGRect], sizes: [CGSize], visible vf: CGRect) -> [CGRect] {
+        let zones = zones(for: targets.count)
+        guard zones.count == targets.count, sizes.count == targets.count, targets.count > 1 else { return targets }
+        func isLeft(_ i: Int) -> Bool { [.leftHalf, .topLeft, .bottomLeft].contains(zones[i]) }
+        // Real overlaps (no room for everyone) are left as they are.
+        let left = zones.indices.filter(isLeft), right = zones.indices.filter { !isLeft($0) }
+        let edge = left.map { targets[$0].minX + min(targets[$0].width, sizes[$0].width) }.max() ?? vf.midX
+        let overlaps = left.contains { l in right.contains { targets[l].maxX > targets[$0].minX + 0.5 } }
+        var out = targets
+        if !overlaps {
+            for i in left { out[i].size.width = edge - out[i].minX }
+            for i in right { out[i] = CGRect(x: edge, y: out[i].minY, width: vf.maxX - edge, height: out[i].height) }
+        }
+        for column in [left, right] where column.count == 2 {
+            let (top, bottom) = (column[0], column[1])
+            guard targets[top].minY >= targets[bottom].maxY - 0.5 else { continue }
+            let line = targets[top].maxY - min(targets[top].height, sizes[top].height)
+            out[top] = CGRect(x: out[top].minX, y: line, width: out[top].width, height: targets[top].maxY - line)
+            out[bottom].size.height = line - out[bottom].minY
+        }
+        return out
+    }
+
     /// Moves a window from one screen's visible area to another, keeping the same
     /// relative position and size (a left half stays a left half).
     static func moved(_ window: CGRect, from a: CGRect, to b: CGRect) -> CGRect {

@@ -82,9 +82,29 @@ enum WindowMover {
 
     private static func apply(_ target: CGRect, to window: AXUIElement, app: AXUIElement, before: CGRect) {
         setFrame(target, of: window, app: app)
+        keepInside(target, window, app: app)
         // Apps can refuse a size (minimum widths, terminal cell sizes), so record where the
         // window really ended up rather than what was asked for.
         remember(window, before: before, after: frame(of: window) ?? target)
+    }
+
+    /// Terminals round their size to whole characters, which can push them a few points over the
+    /// edge of their zone and onto the window next to it. Asks for a little less until it fits. A
+    /// window that will not shrink has reached its smallest size, so it gets its zone back.
+    private static func keepInside(_ target: CGRect, _ window: AXUIElement, app: AXUIElement) {
+        guard let got = frame(of: window)?.size else { return }
+        let over = CGSize(width: got.width - target.width, height: got.height - target.height)
+        let wide = over.width > 0.5 && over.width < 24, tall = over.height > 0.5 && over.height < 48
+        guard wide || tall else { return }
+        for step in 1...3 {
+            let cut = CGSize(width: wide ? over.width + CGFloat(step - 1) * 8 : 0, height: tall ? over.height + CGFloat(step - 1) * 16 : 0)
+            // The top left corner stays where it is.
+            setFrame(CGRect(x: target.minX, y: target.minY + cut.height, width: target.width - cut.width,
+                            height: target.height - cut.height), of: window, app: app)
+            guard let now = frame(of: window)?.size else { return }
+            if !wide || now.width <= target.width + 0.5, !tall || now.height <= target.height + 0.5 { return }
+        }
+        setFrame(target, of: window, app: app)
     }
 
     // MARK: - History (for Restore)
