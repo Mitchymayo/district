@@ -9,6 +9,7 @@ enum WindowMover {
         let window: AXUIElement
         let original: CGRect   // frame before District first touched it (AppKit coords)
         var lastSet: CGRect    // frame the window ended up with after District's last move
+        var snapped: Bool      // it sits in a zone, so dragging it away brings the old size back
     }
 
     private static var history: [Saved] = []
@@ -45,7 +46,7 @@ enum WindowMover {
         guard AXUIElementGetPid(window, &pid) == .success else { return false }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, messagingTimeout)
-        apply(target, to: window, app: app, before: before)
+        apply(target, to: window, app: app, before: before, snapped: true)
         return true
     }
 
@@ -56,6 +57,7 @@ enum WindowMover {
         let usable = Screens.usableFrame(of: screens[screenIndex])
 
         let target: CGRect
+        var snapped = action != .center // Center keeps the window's own size
         switch action {
         case .restore:
             guard let i = historyIndex(of: window) else { return false }
@@ -71,21 +73,23 @@ enum WindowMover {
             guard let next = Layout.displayIndex(from: screenIndex, count: screens.count,
                                                  forward: action == .nextDisplay) else { return false }
             target = Layout.moved(current, from: usable, to: Screens.usableFrame(of: screens[next]))
+            // A loose window that only changed display is still loose.
+            snapped = historyIndex(of: window).map { history[$0].snapped && near(history[$0].lastSet, current) } ?? false
         default:
             guard let zone = Layout.frame(for: action, visible: usable, window: current) else { return false }
             target = zone
         }
 
-        apply(target, to: window, app: app, before: before)
+        apply(target, to: window, app: app, before: before, snapped: snapped)
         return true
     }
 
-    private static func apply(_ target: CGRect, to window: AXUIElement, app: AXUIElement, before: CGRect) {
+    private static func apply(_ target: CGRect, to window: AXUIElement, app: AXUIElement, before: CGRect, snapped: Bool) {
         setFrame(target, of: window, app: app)
         keepInside(target, window, app: app)
         // Apps can refuse a size (minimum widths, terminal cell sizes), so record where the
         // window really ended up rather than what was asked for.
-        remember(window, before: before, after: frame(of: window) ?? target)
+        remember(window, before: before, after: frame(of: window) ?? target, snapped: snapped)
     }
 
     /// Terminals round their size to whole characters, which can push them a few points over the
@@ -107,22 +111,62 @@ enum WindowMover {
         setFrame(target, of: window, app: app)
     }
 
+    // MARK: - Dragging a snapped window away
+
+    /// A window District snapped, where it is now, and the size it had before.
+    struct Snapped {
+        let window: AXUIElement
+        let frame: CGRect
+        let oldSize: CGSize
+    }
+
+    /// Snapped windows that are still in their zone and lie under a point. Asked when the mouse goes
+    /// down: once a quick drag is under way, the window is no longer where it was grabbed. Only
+    /// windows in the record are asked, so a click anywhere else costs nothing.
+    static func snapped(at point: CGPoint) -> [Snapped] {
+        history.filter { $0.snapped && $0.lastSet.insetBy(dx: -30, dy: -30).contains(point) }.compactMap { saved in
+            AXUIElementSetMessagingTimeout(saved.window, messagingTimeout)
+            guard let frame = frame(of: saved.window), frame.contains(point) else { return nil }
+            return oldSize(of: saved, at: frame).map { Snapped(window: saved.window, frame: frame, oldSize: $0) }
+        }
+    }
+
+    private static func oldSize(of saved: Saved, at frame: CGRect) -> CGSize? {
+        let size = saved.original.size
+        guard saved.snapped, near(saved.lastSet, frame),
+              abs(size.width - frame.width) > 2 || abs(size.height - frame.height) > 2 else { return nil }
+        return size
+    }
+
+    /// Gives a window that is being dragged out of its zone its old size back, under the pointer.
+    /// The record stays, so Restore still knows the old place and a new snap keeps the old size.
+    static func unsnap(_ item: Snapped, grabbed: CGPoint, cursor: CGPoint) {
+        let window = item.window
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(window, &pid) == .success else { return }
+        if let i = historyIndex(of: window) { history[i].snapped = false }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, messagingTimeout)
+        setFrame(Layout.unsnapped(item.frame, to: item.oldSize, grabbed: grabbed, cursor: cursor), of: window, app: app)
+    }
+
     // MARK: - History (for Restore)
 
     private static func historyIndex(of window: AXUIElement) -> Int? {
         history.firstIndex { CFEqual($0.window, window) }
     }
 
-    private static func remember(_ window: AXUIElement, before: CGRect, after: CGRect) {
+    private static func remember(_ window: AXUIElement, before: CGRect, after: CGRect, snapped: Bool) {
         if let i = historyIndex(of: window) {
             // If the window was still where District put it, keep the older original.
             if near(history[i].lastSet, before) {
                 history[i].lastSet = after
+                history[i].snapped = snapped
                 return
             }
             history.remove(at: i)
         }
-        history.append(Saved(window: window, original: before, lastSet: after))
+        history.append(Saved(window: window, original: before, lastSet: after, snapped: snapped))
         if history.count > historyLimit { history.removeFirst(history.count - historyLimit) }
     }
 

@@ -33,7 +33,8 @@ final class Footprint {
     }
 }
 
-/// Watches the mouse and snaps a window when it is dragged to a screen edge.
+/// Watches the mouse. Snaps a window when it is dragged to a screen edge, and gives a snapped
+/// window its old size back when it is dragged away.
 /// The monitors only observe events; they cannot block or change them.
 final class DragSnapper {
     static let shared = DragSnapper()
@@ -50,8 +51,16 @@ final class DragSnapper {
     private var state = State.idle
     private var window: AXUIElement?
     private var startFrame = CGRect.zero
+    private var pressedAt = CGPoint.zero
+    private static let pull: CGFloat = 12
     private var lastCheck: TimeInterval = 0
     private var target: CGRect?
+    /// Snapped windows that were under the pointer when the mouse went down.
+    private var held: [WindowMover.Snapped] = []
+    private var gaveBack = false
+    private var lastHeldCheck: TimeInterval = 0
+    /// Counts presses, so a check from an earlier drag never touches a later one.
+    private var press = 0
     private var usableCache: [NSScreen: CGRect] = [:]
     private let footprint = Footprint()
 
@@ -61,12 +70,28 @@ final class DragSnapper {
         get { UserDefaults.standard.object(forKey: Self.defaultsKey) as? Bool ?? true }
         set {
             UserDefaults.standard.set(newValue, forKey: Self.defaultsKey)
-            newValue ? start() : stop()
+            restart()
         }
     }
 
+    private static let restoreKey = "restoreSizeOnDrag"
+
+    /// Dragging a snapped window away brings back the size it had before.
+    var restoresSize: Bool {
+        get { UserDefaults.standard.object(forKey: Self.restoreKey) as? Bool ?? true }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.restoreKey)
+            restart()
+        }
+    }
+
+    private func restart() {
+        stop()
+        start()
+    }
+
     func start() {
-        guard monitors.isEmpty, isEnabled else { return }
+        guard monitors.isEmpty, isEnabled || restoresSize else { return }
         let add = { (mask: NSEvent.EventTypeMask, handler: @escaping (NSEvent) -> Void) in
             if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: handler) {
                 self.monitors.append(monitor)
@@ -88,16 +113,25 @@ final class DragSnapper {
         state = .idle
         window = nil
         target = nil
+        held = []
+        gaveBack = false
         usableCache.removeAll()
     }
 
     private func mouseDown() {
         reset()
-        state = .pressed(at: NSEvent.mouseLocation)
+        press += 1
+        pressedAt = NSEvent.mouseLocation
+        state = .pressed(at: pressedAt)
+        if restoresSize, WindowMover.isTrusted { held = WindowMover.snapped(at: pressedAt) }
     }
 
     private func mouseDragged(_ event: NSEvent) {
         let cursor = NSEvent.mouseLocation
+        if case .moving = state {} else if event.timestamp - lastHeldCheck > 0.05 {
+            lastHeldCheck = event.timestamp
+            _ = pickUpHeld()
+        }
         switch state {
         case .idle, .ignored:
             return
@@ -126,16 +160,46 @@ final class DragSnapper {
                 state = .ignored // the user is resizing, not moving
             } else if abs(frame.minX - startFrame.minX) > 2 || abs(frame.minY - startFrame.minY) > 2 {
                 state = .moving
+                giveOldSizeBack(cursor)
                 updatePreview(cursor)
             }
 
         case .moving:
+            giveOldSizeBack(cursor)
             updatePreview(cursor)
         }
     }
 
+    /// The window has moved since the press and kept its size, so it is the one being dragged.
+    private func wasDragged(_ item: WindowMover.Snapped) -> Bool {
+        guard let now = WindowMover.frame(of: item.window),
+              abs(now.width - item.frame.width) <= 2, abs(now.height - item.frame.height) <= 2 else { return false }
+        return abs(now.minX - item.frame.minX) > 2 || abs(now.minY - item.frame.minY) > 2
+    }
+
+    /// Starts the move as soon as a snapped window is seen leaving its zone, without asking what is
+    /// under the pointer: on a quick drag that is already something else.
+    private func pickUpHeld() -> Bool {
+        guard let item = held.first(where: wasDragged) else { return false }
+        window = item.window
+        startFrame = item.frame
+        state = .moving
+        return true
+    }
+
+    private func pulled(to cursor: CGPoint) -> Bool {
+        hypot(cursor.x - pressedAt.x, cursor.y - pressedAt.y) > Self.pull
+    }
+
+    /// Waits for a real pull, so a nudge or a shaky click leaves the window in its zone.
+    private func giveOldSizeBack(_ cursor: CGPoint) {
+        guard !gaveBack, pulled(to: cursor), let window, let item = held.first(where: { CFEqual($0.window, window) }) else { return }
+        gaveBack = true
+        WindowMover.unsnap(item, grabbed: pressedAt, cursor: cursor)
+    }
+
     private func updatePreview(_ cursor: CGPoint) {
-        guard let screen = Screens.screen(containing: cursor),
+        guard isEnabled, let screen = Screens.screen(containing: cursor),
               let action = Layout.edgeAction(cursor: cursor, screen: screen.frame) else {
             target = nil
             footprint.hide()
@@ -150,8 +214,23 @@ final class DragSnapper {
         }
     }
 
+    /// Makes sure the old size is back once the window has been let go. Apps report where a window
+    /// is with a delay, and some drop a size that is set while the drag is still going on.
+    private func settle(_ items: [WindowMover.Snapped], grabbed: CGPoint, dropped: CGPoint, press: Int, tries: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+            guard let self, self.press == press else { return } // the next press has begun
+            if let item = items.first(where: self.wasDragged) { WindowMover.unsnap(item, grabbed: grabbed, cursor: dropped) }
+            if tries > 1 { self.settle(items, grabbed: grabbed, dropped: dropped, press: press, tries: tries - 1) }
+        }
+    }
+
     private func mouseUp() {
         defer { reset() }
+        let cursor = NSEvent.mouseLocation
+        if case .moving = state {} else if pickUpHeld() { updatePreview(cursor) }
+        if !held.isEmpty, target == nil, pulled(to: cursor) {
+            settle(held, grabbed: pressedAt, dropped: cursor, press: press, tries: 4)
+        }
         guard case .moving = state, let window, let target else { return }
         let before = startFrame
         // Give the app a moment to finish its own handling of the drop.

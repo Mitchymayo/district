@@ -20,9 +20,10 @@ Written in Swift with AppKit. It builds with one shell script and does not need 
   | Command + Left / Right arrow | Previous or next display |
 
 - **Drag to an edge:** drag a window to the left or right edge for a half, a corner for a quarter, the top edge to maximize, or the bottom edge for a third. A preview shows where it will land.
+- **Drag away to undo:** drag a snapped window out of its zone and it goes back to the size it had before. You can switch this off in the menu.
 - **Stage Manager:** if Stage Manager is on and showing recent apps, snapped windows leave that strip uncovered.
 - **Suggested groups:** the menu bar panel lists open windows that look like they belong together: the same kind of app (chat, code, web), or several windows of one app. Click a group to lay up to four windows side by side. "Put Last Group Back" returns them to where they were.
-- **Menu bar:** every action is also in the menu, with switches for drag snapping and launch at login.
+- **Menu bar:** every action is also in the menu, with switches for drag snapping, restoring the old size and launch at login.
 
 The shortcuts are the same as [Rectangle](https://github.com/rxhanson/Rectangle)'s defaults. They cannot be changed yet.
 
@@ -51,7 +52,7 @@ macOS has its own drag-to-edge tiling, and it clashes with District's. On first 
 
 ## Permissions and privacy
 
-District uses the Accessibility permission to read and set window positions, to list open windows for the suggested groups, and to watch for mouse drags. It makes no network connections and stores nothing except its own two settings.
+District uses the Accessibility permission to read and set window positions, to list open windows for the suggested groups, and to watch for mouse drags. It makes no network connections and stores nothing except its own settings.
 
 ## Windows
 
@@ -72,7 +73,7 @@ Known limits:
 - Some apps refuse sizes below their minimum, so such a window can be larger than its zone. Terminals snap to whole character cells, so they can end a few points short of it. A suggested group makes the neighbors fit either way; if the screen is too small for all of them, they overlap in the middle.
 - With Stage Manager on, District brings a suggested group together by Shift-clicking the strip of recent apps for you, with the pointer hidden for that instant. It then hides and shows the joining apps for a moment, which skips most of Stage Manager's half-second slide; apps with a full-screen window or a window on another display keep the slide. If the strip is hidden or a window is not in it, that window may stay in its own set.
 - Full-screen windows cannot be moved.
-- Dragging a snapped window away keeps its snapped size.
+- The old size comes back only for windows District snapped since it was opened.
 
 ## How it is laid out
 
@@ -80,7 +81,7 @@ Known limits:
 - `src/WindowMover.swift`: reads and moves windows through the Accessibility API.
 - `src/Similar.swift`: decides which windows are alike, from the kind of app. Also checked on every build.
 - `src/WindowGroups.swift`: lists open windows and lays a group out.
-- `src/DragSnap.swift`: drag detection and the preview.
+- `src/DragSnap.swift`: drag detection, the preview, and giving a window its old size back.
 - `src/Screens.swift`: display geometry, Stage Manager and the macOS tiling settings.
 - `src/HotKeys.swift`: global shortcuts.
 - `src/main.swift`: the menu bar item and the shortcut table.

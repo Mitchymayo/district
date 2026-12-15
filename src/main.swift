@@ -145,6 +145,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         rows.append(.action(title: "Snap by Dragging to Edges", checked: DragSnapper.shared.isEnabled,
                             run: { [weak self] in self?.toggleDragSnap() }))
+        rows.append(.action(title: "Restore Size When Dragged Away", checked: DragSnapper.shared.restoresSize,
+                            run: { DragSnapper.shared.restoresSize.toggle() }))
         rows.append(.action(title: "Launch at Login", checked: SMAppService.mainApp.status == .enabled,
                             run: { [weak self] in self?.toggleLogin() }))
         rows.append(.action(title: "Quit District", run: { NSApp.terminate(nil) }))
