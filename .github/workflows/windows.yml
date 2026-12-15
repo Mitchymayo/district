@@ -1,0 +1,30 @@
+name: windows
+
+on:
+  push:
+    branches: [main, windows]
+    paths: ["windows/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run: { working-directory: windows }
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with: { name: district-windows, path: windows/target/release/district.exe }
+      - name: Use it with a real mouse
+        shell: pwsh
+        run: |
+          pip install --quiet pillow
+          python verify/drive.py target/release/district.exe ../shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pictures, path: shots }
