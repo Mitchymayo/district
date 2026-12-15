@@ -139,6 +139,12 @@ let tight = Layout.fitted(needs: [CGSize(width: 800, height: 0), CGSize(width: 7
 snug = Layout.snug(targets: tight, sizes: tight.map(\.size), visible: room)
 expect(snug[1], tight[1], "snug: windows with no room for both stay on their own edge")
 
+// Dragging a snapped window away: the old size, with the pointer still on the title bar.
+let half = CGRect(x: 190, y: 30, width: 661, height: 872), old = CGSize(width: 400, height: 300)
+let moved = Layout.unsnapped(half, to: old, grabbed: CGPoint(x: 520.5, y: 890), cursor: CGPoint(x: 700, y: 600))
+expect(moved, CGRect(x: 500, y: 312, width: 400, height: 300), "unsnapped: held in the middle, 12 points below the top")
+let rightGrab = Layout.unsnapped(half, to: old, grabbed: CGPoint(x: 840, y: 890), cursor: CGPoint(x: 840, y: 890))
+check(rightGrab.minX < 840 && rightGrab.maxX > 840 && rightGrab.maxY == half.maxY, "unsnapped: held near the right end")
 
 // Grouping similar apps.
 func open(_ app: String, _ id: String, _ category: String = "") -> WindowInfo {

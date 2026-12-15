@@ -136,6 +136,17 @@ enum Layout {
         return CGRect(x: x, y: y, width: w, height: h)
     }
 
+    /// A snapped window being dragged away, at its old size. `window` is where it was when it was
+    /// `grabbed`. The pointer keeps its distance to the top edge and its place along the title bar,
+    /// so the window does not slip out from under it. Worked out from the grab, because the place
+    /// an app reports during a drag runs behind the pointer.
+    static func unsnapped(_ window: CGRect, to size: CGSize, grabbed: CGPoint, cursor: CGPoint) -> CGRect {
+        let along = window.width > 0 ? min(max((grabbed.x - window.minX) / window.width, 0), 1) : 0.5
+        let top = cursor.y + (window.maxY - grabbed.y)
+        return CGRect(x: (cursor.x - along * size.width).rounded(), y: (top - size.height).rounded(),
+                      width: size.width, height: size.height)
+    }
+
     /// Shrinks a visible area so a strip of `width` along one side stays uncovered
     /// (Stage Manager's recent apps). Left alone if the screen is too narrow for it.
     static func reservingStrip(_ vf: CGRect, width: CGFloat, onRight: Bool) -> CGRect {
