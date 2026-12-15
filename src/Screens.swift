@@ -79,39 +79,68 @@ enum StageManager {
         }
     }
 
-    /// Shift-clicks a window's thumbnail, which adds it to the windows already on stage. The
-    /// thumbnail also offers an "AXAddToStage" action, but on macOS 27 that reports success and
-    /// does nothing, and a click sent only to the strip's process is ignored. So this is a real
-    /// click, with the pointer hidden and put back after it. False when the window is not in a strip.
-    static func addToStage(_ window: CGWindowID) -> Bool {
-        guard let item = stripItem(holding: window), let frame = WindowMover.frame(of: item) else { return false }
-        let point = Screens.flip(CGPoint(x: frame.midX, y: frame.midY))
+    /// Where a window is drawn right now, in AppKit coordinates. For a window in the strip that is
+    /// its thumbnail. Unlike the strip's accessibility items, this can be read during an animation.
+    static func drawnFrame(of window: CGWindowID) -> CGRect? {
+        drawnWindows().first { $0.number == window }.map { Screens.flip($0.frame) }
+    }
 
-        // Never click something else that happens to cover the strip.
-        var hit: AXUIElement?, hitOwner: pid_t = 0, itemOwner: pid_t = 0
-        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
-              let hit, AXUIElementGetPid(hit, &hitOwner) == .success,
-              AXUIElementGetPid(item, &itemOwner) == .success, hitOwner == itemOwner else { return false }
+    /// Where all of an app's windows are drawn right now, in AppKit coordinates.
+    static func drawnFrames(ofApp pid: pid_t) -> [CGRect] {
+        drawnWindows().filter { $0.pid == pid }.map { Screens.flip($0.frame) }
+    }
+
+    /// Ordinary windows on screen, front to back (Quartz coordinates).
+    private static func drawnWindows() -> [(number: CGWindowID, owner: String, pid: pid_t, frame: CGRect)] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.compactMap { info in
+            guard info[kCGWindowLayer as String] as? Int == 0,
+                  let number = info[kCGWindowNumber as String] as? CGWindowID,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds) else { return nil }
+            return (number, info[kCGWindowOwnerName as String] as? String ?? "", info[kCGWindowOwnerPID as String] as? pid_t ?? 0, frame)
+        }
+    }
+
+    /// Shift-clicks thumbnails, which adds their windows to the ones already on stage. A thumbnail
+    /// also offers an "AXAddToStage" action, but on macOS 27 that reports success and does nothing,
+    /// and a click sent only to the strip's process is ignored. So these are real clicks, with the
+    /// pointer hidden and put back after them. A thumbnail covered by something else is skipped.
+    /// Only call this for windows that are in the strip.
+    static func addToStage(_ windows: [CGWindowID]) {
+        guard !windows.isEmpty else { return }
+        // Looked up once, before the first click: the thumbnails start moving after it.
+        let drawn = drawnWindows()
+        let points = windows.compactMap { window -> CGPoint? in
+            guard let frame = drawn.first(where: { $0.number == window })?.frame else { return nil }
+            let point = CGPoint(x: frame.midX, y: frame.midY)
+            // Never click something else that happens to cover the strip.
+            guard let top = drawn.first(where: { $0.frame.contains(point) }),
+                  top.number == window || top.owner == "WindowManager" else { return nil }
+            return point
+        }
+        guard !points.isEmpty else { return }
 
         let pointer = CGEvent(source: nil)?.location
         HiddenPointer.hide()
         defer { HiddenPointer.show() }
-        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-            guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
-                                      mouseButton: .left) else { return false }
-            event.flags = .maskShift
-            event.setIntegerValueField(.mouseEventClickState, value: 1)
-            event.post(tap: .cghidEventTap)
-            usleep(8_000)
+        for point in points {
+            for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
+                                          mouseButton: .left) else { continue }
+                event.flags = .maskShift
+                event.setIntegerValueField(.mouseEventClickState, value: 1)
+                event.post(tap: .cghidEventTap)
+                usleep(1_000)
+            }
         }
         if let pointer { CGWarpMouseCursorPosition(pointer) }
         // Let the pointer land back before it is shown again.
         usleep(16_000)
-        return true
     }
 
     /// The strip thumbnail that stands for a window (or for a pile of windows with it in).
-    private static func stripItem(holding window: CGWindowID) -> AXUIElement? {
+    static func stripItem(holding window: CGWindowID, on screen: NSScreen) -> AXUIElement? {
         guard let manager = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.WindowManager").first
         else { return nil }
         func children(_ element: AXUIElement) -> [AXUIElement] {
@@ -121,7 +150,9 @@ enum StageManager {
         let app = AXUIElementCreateApplication(manager.processIdentifier)
         AXUIElementSetMessagingTimeout(app, 0.5)
         return children(app).flatMap(children).flatMap(children).first {
-            (WindowMover.attribute($0, "AXWindowsIDs") as? [CGWindowID])?.contains(window) == true
+            guard (WindowMover.attribute($0, "AXWindowsIDs") as? [CGWindowID])?.contains(window) == true,
+                  let frame = WindowMover.frame(of: $0) else { return false }
+            return screen.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
         }
     }
 

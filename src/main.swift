@@ -63,6 +63,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         buildMenu()
         WindowMover.requestTrust()
         DragSnapper.shared.start()
+        // The first look at the open windows is slow (about 80 ms); do it now, not when the panel opens.
+        if WindowMover.isTrusted { DispatchQueue.main.async { _ = WindowGroups.suggested() } }
         if DragSnapper.shared.isEnabled, !UserDefaults.standard.bool(forKey: "askedAboutNativeTiling") {
             offerToTurnOffNativeTiling()
         }
@@ -155,7 +157,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let groups = WindowGroups.suggested()
         for group in groups {
             rows.append(.action(title: group.title, detail: "\(group.windows.count)", run: {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { WindowGroups.arrange(group) }
+                // Unlike a snap, this does not depend on which app is in front, so it starts at once.
+                DispatchQueue.main.async { WindowGroups.arrange(group) }
             }))
         }
         if groups.isEmpty { rows.append(.note("No similar windows open right now.")) }

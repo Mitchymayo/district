@@ -60,7 +60,7 @@ A personal project, shared as is. Tested on one MacBook Pro running macOS 27. Mo
 Known limits:
 
 - Some apps refuse sizes below their minimum, and terminals snap to whole character cells, so those windows may not fill a zone exactly. A suggested group makes room for such a window by shrinking its neighbors; if the screen is too small for all of them, they overlap in the middle.
-- With Stage Manager on, District brings a suggested group together by Shift-clicking the strip of recent apps for you, with the pointer hidden for that instant. If the strip is hidden or a window is not in it, that window may stay in its own set.
+- With Stage Manager on, District brings a suggested group together by Shift-clicking the strip of recent apps for you, with the pointer hidden for that instant. It then hides and shows the joining apps for a moment, which skips most of Stage Manager's half-second slide; apps with a full-screen window or a window on another display keep the slide. If the strip is hidden or a window is not in it, that window may stay in its own set.
 - Full-screen windows cannot be moved.
 - Dragging a snapped window away keeps its snapped size.
 
